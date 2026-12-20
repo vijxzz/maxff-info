@@ -3,6 +3,8 @@ import io
 import html
 import asyncio
 import logging
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone, timedelta
 import requests
 from telegram import Update, BotCommand, InputFile
@@ -18,6 +20,23 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 API_BASE = os.getenv("API_BASE", "https://frux-aio-omega.vercel.app").rstrip("/")
 DEFAULT_SERVER = os.getenv("DEFAULT_SERVER", "IND").upper()
 IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def start_health_server():
+    """Tiny HTTP server so free Render Web Services pass port binding."""
+    port = int(os.getenv("PORT", "10000"))
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("0.0.0.0", port), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def esc(val) -> str:
@@ -381,6 +400,7 @@ async def post_init(app: Application):
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("Set BOT_TOKEN environment variable before running.")
+    start_health_server()
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
