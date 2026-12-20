@@ -1,9 +1,12 @@
 import os
 import io
+import html
+import asyncio
 import logging
 from datetime import datetime, timezone, timedelta
 import requests
 from telegram import Update, BotCommand, InputFile
+from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 logging.basicConfig(
@@ -15,6 +18,10 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 API_BASE = os.getenv("API_BASE", "https://frux-aio-omega.vercel.app").rstrip("/")
 DEFAULT_SERVER = os.getenv("DEFAULT_SERVER", "IND").upper()
 IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def esc(val) -> str:
+    return html.escape(str(val))
 
 
 def pick(data, *keys, default="Not Found"):
@@ -49,7 +56,6 @@ def safe_get_json(path, params=None, timeout=20):
 
 
 def safe_get_image(path, params=None, timeout=25):
-    """Returns raw image bytes if the endpoint responds with an image, else None."""
     try:
         r = requests.get(f"{API_BASE}{path}", params=params, timeout=timeout)
         if r.status_code == 200 and r.headers.get("Content-Type", "").startswith("image/"):
@@ -59,14 +65,13 @@ def safe_get_image(path, params=None, timeout=25):
     return None
 
 
-def format_player_info(raw: dict, guild_raw: dict, fallback_uid: str, server: str) -> str:
+def format_player_info_html(raw: dict, guild_raw: dict, fallback_uid: str, server: str) -> str:
     basic = raw.get("basicInfo") or raw.get("basic_info") or raw.get("accountInfo") or raw
     profile = raw.get("profileInfo") or raw.get("profile_info") or raw
     social = raw.get("socialInfo") or raw.get("social_info") or raw
     pet = raw.get("petInfo") or raw.get("pet_info") or {}
     credit = raw.get("creditScoreInfo") or raw.get("credit_score_info") or {}
 
-    # Prefer guild data from /get_player_personal_show, fallback to /guildinfo
     clan = (
         raw.get("clanBasicInfo")
         or raw.get("guildInfo")
@@ -154,174 +159,218 @@ def format_player_info(raw: dict, guild_raw: dict, fallback_uid: str, server: st
     cs_str = f"{cs_rank} ({cs_pts} Star)" if cs_pts != "Not Found" else f"{cs_rank}"
 
     return (
-        "Player Information:\n"
-        "┌ Basic Information:\n"
-        f"├─ Prime Level: {prime}\n"
-        f"├─ Name: {name}\n"
-        f"├─ Uid: {uid}\n"
-        f"├─ Region: {region}\n"
-        f"├─ Likes: {likes}\n"
-        f"├─ Level: {level} (Exp: {exp})\n"
-        f"├─ Honor Score: {honor}\n"
-        f"├─ Celebrity Status: {celeb}\n"
-        f"├─ Title Name: {title}\n"
-        f"└─ Signature: {sig}\n\n"
-        "┌ Activity Information:\n"
-        f"├─ Gender: {gender}\n"
-        f"├─ Most Recent OB: {ob}\n"
-        f"├─ Booyah Pass: {bp}\n"
-        f"├─ Current Bp Badges: {bp_badges}\n"
-        f"├─ Show Rank: {show_rank}\n"
-        f"├─ Show Br Rank: {show_br}\n"
-        f"├─ Show Cs Rank: {show_cs}\n"
-        f"├─ Br Rank: {br_str}\n"
-        f"├─ Cs Rank: {cs_str}\n"
-        f"├─ Created At: {created_at}\n"
-        f"└─ Last Login: {last_login}\n\n"
-        "┌ Overview Information:\n"
-        f"├─ Language: {lang}\n"
-        f"├─ Character: {avatar}\n"
-        f"├─ Pin Name: {pin}\n"
-        f"├─ Banner Name: {banner}\n"
-        f"├─ HeadPic Name: {headpic}\n"
-        f"├─ Active Time: {active_time}\n"
-        f"├─ Active Days: {active_days}\n"
-        f"├─ Mode Prefer: {mode_prefer}\n"
-        f"├─ Equipped Skills: {skills}\n"
-        f"├─ Equipped Gun Name: {gun}\n"
-        f"├─ Equipped Animation Name: {anim}\n"
-        f"├─ Transform Animation Name: {trans_anim}\n"
-        "└─ Outfits: Graphically Presented Below 😉\n\n"
-        "┌ Pet Details:\n"
-        f"├─ Equipped?: {pet_equipped}\n"
-        f"├─ Pet Name: {pet_name}\n"
-        f"├─ Pet Type: {pet_type}\n"
-        f"├─ Pet Exp: {pet_exp}\n"
-        f"└─ Pet Level: {pet_level}\n\n"
-        "┌ Guild Information:\n"
-        f"├─ Guild ID: {guild_id}\n"
-        f"├─ Guild Name: {guild_name}\n"
-        f"├─ Guild Level: {guild_level}\n"
-        f"├─ Live Members: {member_num}/{capacity}\n"
-        "└─ Leader Information:\n"
-        f"    ├─ Leader Name: {l_name}\n"
-        f"    ├─ Leader UID: {l_uid}\n"
-        f"    ├─ Leader Level: {l_lvl} (Exp: {l_exp})\n"
-        f"    ├─ Leader Region: {l_reg}\n"
-        f"    ├─ Leader Most Recent OB: {l_ob}\n"
-        f"    ├─ Leader Title Name: {l_title}\n"
-        f"    ├─ Leader Booyah Pass: {l_bp}\n"
-        f"    ├─ Leader Current Bp Badges: {l_badges}\n"
-        f"    ├─ Leader Br Rank: {l_br}\n"
-        f"    ├─ Leader Cs Rank: {l_cs}\n"
-        f"    ├─ Leader Created At: {l_created}\n"
-        f"    └─ Leader Last Login: {l_login}\n\n"
-        "┌ Public Craftland Maps:\n"
-        "Not Found"
+        "✨ <b>PLAYER INFORMATION</b> ✨\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "┌ 🪪 <b>Basic Information</b>\n"
+        f"├─ ⭐ Prime Level: <code>{esc(prime)}</code>\n"
+        f"├─ 👤 Name: <b>{esc(name)}</b>\n"
+        f"├─ 🔢 UID: <code>{esc(uid)}</code>\n"
+        f"├─ 🌍 Region: <code>{esc(region)}</code>\n"
+        f"├─ ❤️ Likes: <code>{esc(likes)}</code>\n"
+        f"├─ 📈 Level: <code>{esc(level)}</code> <i>(Exp: {esc(exp)})</i>\n"
+        f"├─ 🛡️ Honor Score: <code>{esc(honor)}</code>\n"
+        f"├─ 🌟 Celebrity: <code>{esc(celeb)}</code>\n"
+        f"├─ 🏅 Title: <i>{esc(title)}</i>\n"
+        f"└─ 📝 Signature: <code>{esc(sig)}</code>\n\n"
+        "┌ 📊 <b>Activity Information</b>\n"
+        f"├─ ⚧ Gender: <code>{esc(gender)}</code>\n"
+        f"├─ 🧩 Most Recent OB: <code>{esc(ob)}</code>\n"
+        f"├─ 🎟️ Booyah Pass: <code>{esc(bp)}</code>\n"
+        f"├─ 🎖️ BP Badges: <code>{esc(bp_badges)}</code>\n"
+        f"├─ 👁️ Show Rank: <code>{esc(show_rank)}</code>\n"
+        f"├─ 🗺️ BR / CS Visibility: <code>{esc(show_br)}</code> / <code>{esc(show_cs)}</code>\n"
+        f"├─ 🏆 BR Rank: <b>{esc(br_str)}</b>\n"
+        f"├─ ⚔️ CS Rank: <b>{esc(cs_str)}</b>\n"
+        f"├─ 📅 Created At: <i>{esc(created_at)}</i>\n"
+        f"└─ 🕒 Last Login: <i>{esc(last_login)}</i>\n\n"
+        "┌ 🎨 <b>Overview Information</b>\n"
+        f"├─ 🌐 Language: <code>{esc(lang)}</code>\n"
+        f"├─ 🧍 Character: <b>{esc(avatar)}</b>\n"
+        f"├─ 📌 Pin: <code>{esc(pin)}</code>\n"
+        f"├─ 🖼️ Banner: <code>{esc(banner)}</code>\n"
+        f"├─ 🧑 HeadPic: <code>{esc(headpic)}</code>\n"
+        f"├─ ⏱️ Active Time: <code>{esc(active_time)}</code>\n"
+        f"├─ 📆 Active Days: <code>{esc(active_days)}</code>\n"
+        f"├─ 🎮 Mode Prefer: <code>{esc(mode_prefer)}</code>\n"
+        f"├─ ⚡ Skills: <i>{esc(skills)}</i>\n"
+        f"├─ 🔫 Equipped Gun: <b>{esc(gun)}</b>\n"
+        f"├─ ✨ Animation: <code>{esc(anim)}</code>\n"
+        f"├─ 🌀 Transform Anim: <code>{esc(trans_anim)}</code>\n"
+        "└─ 👗 Outfits: <i>Graphically Presented Below 😉</i>\n\n"
+        "┌ 🐾 <b>Pet Details</b>\n"
+        f"├─ Equipped: <code>{esc(pet_equipped)}</code>\n"
+        f"├─ Name: <b>{esc(pet_name)}</b>\n"
+        f"├─ Type: <code>{esc(pet_type)}</code>\n"
+        f"├─ Exp: <code>{esc(pet_exp)}</code>\n"
+        f"└─ Level: <code>{esc(pet_level)}</code>\n\n"
+        "┌ 🏰 <b>Guild Information</b>\n"
+        f"├─ Guild ID: <code>{esc(guild_id)}</code>\n"
+        f"├─ Guild Name: <b>{esc(guild_name)}</b>\n"
+        f"├─ Guild Level: <code>{esc(guild_level)}</code>\n"
+        f"├─ Members: <code>{esc(member_num)}/{esc(capacity)}</code>\n"
+        "└─ 👑 <b>Leader Information</b>\n"
+        f"    ├─ Name: <b>{esc(l_name)}</b>\n"
+        f"    ├─ UID: <code>{esc(l_uid)}</code>\n"
+        f"    ├─ Level: <code>{esc(l_lvl)}</code> <i>(Exp: {esc(l_exp)})</i>\n"
+        f"    ├─ Region: <code>{esc(l_reg)}</code>\n"
+        f"    ├─ OB: <code>{esc(l_ob)}</code>\n"
+        f"    ├─ Title: <i>{esc(l_title)}</i>\n"
+        f"    ├─ Pass: <code>{esc(l_bp)}</code> | Badges: <code>{esc(l_badges)}</code>\n"
+        f"    ├─ BR Rank: <code>{esc(l_br)}</code>\n"
+        f"    ├─ CS Rank: <code>{esc(l_cs)}</code>\n"
+        f"    ├─ Created: <i>{esc(l_created)}</i>\n"
+        f"    └─ Last Login: <i>{esc(l_login)}</i>\n\n"
+        "┌ 🗺️ <b>Public Craftland Maps</b>\n"
+        "└─ <i>Not Found</i>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "🤖 @MaxffinfoBot • 👑 Owner: @vijxzz"
     )
 
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = (
+        "✨ <b>MAX FF INFO BOT</b> ✨\n"
+        "<i>Fast • Clean • Instant Free Fire Lookups</i>\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "⚡ <b>Available Commands</b>\n\n"
+        "🔹 <code>/get &lt;uid&gt; [server]</code>\n"
+        "    <i>Full Player Info, Guild, Banner &amp; Outfit</i>\n\n"
+        "🔹 <code>/wishlist &lt;uid&gt;</code>\n"
+        "    <i>Check player wishlist items</i>\n\n"
+        "🔹 <code>/duo &lt;uid&gt;</code>\n"
+        "    <i>Check Dynamic Duo details</i>\n\n"
+        "🔹 <code>/health</code>\n"
+        "    <i>Check live API status</i>\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "💡 <b>Example:</b> <code>/get 1550886557 IND</code>\n"
+        "🤖 <b>Bot:</b> @MaxffinfoBot\n"
+        "👑 <b>Owner:</b> @vijxzz\n"
+        "<i>🔒 Read-only • No login or token required</i>"
+    )
     await update.message.reply_text(
-        "Free Fire Info Bot (Read-Only)\n\n"
-        "Commands:\n"
-        "/get <uid> [server] — All details (Info + Guild + Banner + Outfit)\n"
-        "/wishlist <uid> — Check wishlist\n"
-        "/duo <uid> — Check Dynamic Duo\n"
-        "/health — API status"
+        text,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
     )
 
 
 async def get_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Usage: /get <uid> [server]\nExample: /get 1550886557 IND")
+        await update.message.reply_text(
+            "Usage: <code>/get &lt;uid&gt; [server]</code>\nExample: <code>/get 1550886557 IND</code>",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     uid = context.args[0].strip()
     server = context.args[1].upper().strip() if len(context.args) > 1 else DEFAULT_SERVER
-    status_msg = await update.message.reply_text(f"Fetching all details for {uid} ({server})...")
+    status_msg = await update.message.reply_text(
+        f"⏳ Fetching all details for <code>{esc(uid)}</code> (<code>{esc(server)}</code>)...",
+        parse_mode=ParseMode.HTML,
+    )
 
-    # 1. Player Info
     try:
         player_data = safe_get_json("/get_player_personal_show", {"uid": uid, "server": server})
     except Exception as e:
-        await status_msg.edit_text(f"Failed to fetch player info for {uid}.\nError: {e}")
+        await status_msg.edit_text(
+            f"❌ Failed to fetch player info for <code>{esc(uid)}</code>.\n<code>{esc(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
-    # 2. Optional Guild fallback
     guild_data = {}
     try:
         guild_data = safe_get_json("/guildinfo", {"uid": uid, "server": server})
     except Exception:
         pass
 
-    # Send full text block
-    text = format_player_info(player_data, guild_data, uid, server)
-    await status_msg.edit_text(text[:4096])
+    text = format_player_info_html(player_data, guild_data, uid, server)
+    await status_msg.edit_text(text[:4096], parse_mode=ParseMode.HTML)
 
-    # 3. Banner image (tries /banner/all first, then /cfullbanner)
-    banner_bytes = (
-        safe_get_image("/banner/all", {"uid": uid, "server": server})
-        or safe_get_image("/cfullbanner", {"uid": uid, "server": server})
-    )
+    banner_routes = [
+        "/onlybanner/all",
+        "/cbanner/all",
+        "/banner/all",
+        "/cfullbanner",
+        "/banner/get_personal_show",
+    ]
+    banner_bytes = None
+    banner_used = None
+    for route in banner_routes:
+        img = safe_get_image(route, {"uid": uid, "server": server})
+        if img:
+            banner_bytes = img
+            banner_used = route
+            break
+
     if banner_bytes:
         await update.message.reply_photo(
             photo=InputFile(io.BytesIO(banner_bytes), filename=f"banner_{uid}.png"),
-            caption=f"Banner — {uid} ({server})",
+            caption=f"🖼️ Banner & Avatar — <code>{esc(uid)}</code> ({esc(server)}) [{esc(banner_used)}]",
+            parse_mode=ParseMode.HTML,
         )
 
-    # 4. Outfit image
     outfit_bytes = safe_get_image("/outfit/all", {"uid": uid, "server": server})
     if outfit_bytes:
         await update.message.reply_photo(
             photo=InputFile(io.BytesIO(outfit_bytes), filename=f"outfit_{uid}.png"),
-            caption=f"Outfit — {uid} ({server})",
+            caption=f"👗 Outfit — <code>{esc(uid)}</code> ({esc(server)})",
+            parse_mode=ParseMode.HTML,
         )
 
     if not banner_bytes and not outfit_bytes:
-        await update.message.reply_text("Note: Banner and Outfit image endpoints did not return an image for this UID.")
+        await update.message.reply_text(
+            "ℹ️ Banner and Outfit image endpoints did not return an image for this UID."
+        )
 
 
 async def wishlist_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Usage: /wishlist <uid>")
+        await update.message.reply_text("Usage: <code>/wishlist &lt;uid&gt;</code>", parse_mode=ParseMode.HTML)
         return
     uid = context.args[0].strip()
-    msg = await update.message.reply_text("Checking wishlist...")
+    msg = await update.message.reply_text("⏳ Checking wishlist...")
     try:
         data = safe_get_json("/wishlist", {"uid": uid})
-        await msg.edit_text(f"Wishlist ({uid}):\n{str(data)[:3900]}")
+        await msg.edit_text(
+            f"🎁 <b>Wishlist</b> (<code>{esc(uid)}</code>)\n<pre>{esc(str(data)[:3800])}</pre>",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await msg.edit_text(f"Wishlist lookup failed.\nError: {e}")
+        await msg.edit_text(f"❌ Wishlist lookup failed.\n<code>{esc(e)}</code>", parse_mode=ParseMode.HTML)
 
 
 async def duo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
-        await update.message.reply_text("Usage: /duo <uid>")
+        await update.message.reply_text("Usage: <code>/duo &lt;uid&gt;</code>", parse_mode=ParseMode.HTML)
         return
     uid = context.args[0].strip()
-    msg = await update.message.reply_text("Checking Dynamic Duo...")
+    msg = await update.message.reply_text("⏳ Checking Dynamic Duo...")
     try:
         data = safe_get_json("/dynamicDuo", {"uid": uid})
-        await msg.edit_text(f"Dynamic Duo ({uid}):\n{str(data)[:3900]}")
+        await msg.edit_text(
+            f"💞 <b>Dynamic Duo</b> (<code>{esc(uid)}</code>)\n<pre>{esc(str(data)[:3800])}</pre>",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await msg.edit_text(f"Dynamic Duo lookup failed.\nError: {e}")
+        await msg.edit_text(f"❌ Dynamic Duo lookup failed.\n<code>{esc(e)}</code>", parse_mode=ParseMode.HTML)
 
 
 async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         data = safe_get_json("/health")
         await update.message.reply_text(
-            f"API Status: {data.get('status', 'unknown')}\n"
-            f"Endpoints: {data.get('total_endpoints', '?')}"
+            f"🟢 <b>API Status:</b> <code>{esc(data.get('status', 'unknown'))}</code>\n"
+            f"🔌 <b>Endpoints:</b> <code>{esc(data.get('total_endpoints', '?'))}</code>",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
-        await update.message.reply_text(f"API unreachable: {e}")
+        await update.message.reply_text(f"🔴 API unreachable: <code>{esc(e)}</code>", parse_mode=ParseMode.HTML)
 
 
 async def post_init(app: Application):
     await app.bot.set_my_commands([
-        BotCommand("start", "Show bot commands"),
+        BotCommand("start", "Show bot menu"),
         BotCommand("get", "All details: Info + Guild + Banner + Outfit"),
         BotCommand("wishlist", "Check player wishlist"),
         BotCommand("duo", "Check Dynamic Duo"),
@@ -332,6 +381,9 @@ async def post_init(app: Application):
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("Set BOT_TOKEN environment variable before running.")
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
     app = Application.builder().token(BOT_TOKEN).post_init(post_init).build()
     app.add_handler(CommandHandler("start", start_cmd))
     app.add_handler(CommandHandler("get", get_all_cmd))
