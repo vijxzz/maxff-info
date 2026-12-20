@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from datetime import datetime, timezone, timedelta
 import requests
-from telegram import Update, BotCommand, InputFile
+from telegram import Update, BotCommand, InputFile, InputMediaPhoto
 from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes
 
@@ -19,6 +19,9 @@ logging.basicConfig(
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 API_BASE = os.getenv("API_BASE", "https://frux-aio-omega.vercel.app").rstrip("/")
 DEFAULT_SERVER = os.getenv("DEFAULT_SERVER", "IND").upper()
+AUTO_SERVERS = [
+    "IND", "SG", "BD", "ID", "TH", "VN", "BR", "ME", "EU", "NA", "CIS", "PK", "TW",
+]
 IST = timezone(timedelta(hours=5, minutes=30))
 
 
@@ -74,14 +77,38 @@ def safe_get_json(path, params=None, timeout=20):
     return r.json()
 
 
-def safe_get_image(path, params=None, timeout=25):
+def safe_get_image(path_or_url, params=None, timeout=20):
+    if not path_or_url:
+        return None
+    url = path_or_url if str(path_or_url).startswith("http") else f"{API_BASE}{path_or_url}"
     try:
-        r = requests.get(f"{API_BASE}{path}", params=params, timeout=timeout)
-        if r.status_code == 200 and r.headers.get("Content-Type", "").startswith("image/"):
+        r = requests.get(url, params=params if not str(path_or_url).startswith("http") else None, timeout=timeout)
+        ctype = r.headers.get("Content-Type", "").lower()
+        if r.status_code == 200 and (ctype.startswith("image/") or r.content[:8] == b"\x89PNG\r\n\x1a\n"):
             return r.content
     except Exception:
         pass
     return None
+
+
+def has_player_data(raw) -> bool:
+    if not isinstance(raw, dict):
+        return False
+    basic = raw.get("basicInfo") or raw.get("basic_info") or raw.get("accountInfo") or raw
+    return bool(pick(basic, "nickname", "name", "playerName", "accountId", "uid", default=None))
+
+
+def fetch_player_auto_server(uid: str):
+    ordered = [DEFAULT_SERVER] + [s for s in AUTO_SERVERS if s != DEFAULT_SERVER]
+    last_err = None
+    for srv in ordered:
+        try:
+            data = safe_get_json("/get_player_personal_show", {"uid": uid, "server": srv}, timeout=12)
+            if has_player_data(data):
+                return data, srv
+        except Exception as e:
+            last_err = e
+    raise RuntimeError(last_err or f"Player {uid} not found on any server")
 
 
 def format_player_info_html(raw: dict, guild_raw: dict, fallback_uid: str, server: str) -> str:
@@ -252,44 +279,39 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "<i>Fast • Clean • Instant Free Fire Lookups</i>\n"
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "⚡ <b>Available Commands</b>\n\n"
-        "🔹 <code>/get &lt;uid&gt; [server]</code>\n"
-        "    <i>Full Player Info, Guild, Banner &amp; Outfit</i>\n\n"
+        "🔹 <code>/get &lt;uid&gt;</code>\n"
+        "    <i>Auto-detects server (default IND) • Info, Guild, Banner &amp; Outfit</i>\n\n"
         "🔹 <code>/wishlist &lt;uid&gt;</code>\n"
-        "    <i>Check player wishlist items</i>\n\n"
+        "    <i>Check player wishlist items + images</i>\n\n"
         "🔹 <code>/duo &lt;uid&gt;</code>\n"
         "    <i>Check Dynamic Duo details</i>\n\n"
         "🔹 <code>/health</code>\n"
         "    <i>Check live API status</i>\n\n"
         "━━━━━━━━━━━━━━━━━━━━\n"
-        "💡 <b>Example:</b> <code>/get 1550886557 IND</code>\n"
+        "💡 <b>Example:</b> <code>/get 1550886557</code>\n"
         "🤖 <b>Bot:</b> @MaxffinfoBot\n"
         "👑 <b>Owner:</b> @vijxzz\n"
         "<i>🔒 Read-only • No login or token required</i>"
     )
-    await update.message.reply_text(
-        text,
-        parse_mode=ParseMode.HTML,
-        disable_web_page_preview=True,
-    )
+    await update.message.reply_text(text, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 async def get_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text(
-            "Usage: <code>/get &lt;uid&gt; [server]</code>\nExample: <code>/get 1550886557 IND</code>",
+            "Usage: <code>/get &lt;uid&gt;</code>\nExample: <code>/get 1550886557</code>",
             parse_mode=ParseMode.HTML,
         )
         return
 
     uid = context.args[0].strip()
-    server = context.args[1].upper().strip() if len(context.args) > 1 else DEFAULT_SERVER
     status_msg = await update.message.reply_text(
-        f"⏳ Fetching all details for <code>{esc(uid)}</code> (<code>{esc(server)}</code>)...",
+        f"⏳ Auto-detecting server &amp; fetching <code>{esc(uid)}</code>...",
         parse_mode=ParseMode.HTML,
     )
 
     try:
-        player_data = safe_get_json("/get_player_personal_show", {"uid": uid, "server": server})
+        player_data, server = fetch_player_auto_server(uid)
     except Exception as e:
         await status_msg.edit_text(
             f"❌ Failed to fetch player info for <code>{esc(uid)}</code>.\n<code>{esc(e)}</code>",
@@ -310,7 +332,7 @@ async def get_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if banner_bytes:
         await update.message.reply_photo(
             photo=InputFile(io.BytesIO(banner_bytes), filename=f"banner_{uid}.png"),
-            caption=f"🖼️ Banner & Avatar — <code>{esc(uid)}</code> ({esc(server)})",
+            caption=f"🖼️ Banner &amp; Avatar — <code>{esc(uid)}</code> ({esc(server)})",
             parse_mode=ParseMode.HTML,
         )
 
@@ -322,26 +344,102 @@ async def get_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode=ParseMode.HTML,
         )
 
-    if not banner_bytes and not outfit_bytes:
-        await update.message.reply_text(
-            "ℹ️ Banner and Outfit image endpoints did not return an image for this UID."
-        )
-
 
 async def wishlist_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
         await update.message.reply_text("Usage: <code>/wishlist &lt;uid&gt;</code>", parse_mode=ParseMode.HTML)
         return
+
     uid = context.args[0].strip()
-    msg = await update.message.reply_text("⏳ Checking wishlist...")
+    msg = await update.message.reply_text(
+        f"⏳ Checking wishlist for <code>{esc(uid)}</code>...",
+        parse_mode=ParseMode.HTML,
+    )
+
     try:
         data = safe_get_json("/wishlist", {"uid": uid})
-        await msg.edit_text(
-            f"🎁 <b>Wishlist</b> (<code>{esc(uid)}</code>)\n<pre>{esc(str(data)[:3800])}</pre>",
-            parse_mode=ParseMode.HTML,
-        )
     except Exception as e:
         await msg.edit_text(f"❌ Wishlist lookup failed.\n<code>{esc(e)}</code>", parse_mode=ParseMode.HTML)
+        return
+
+    items = data.get("items") or []
+    count = data.get("count", len(items))
+    if not items:
+        await msg.edit_text(
+            f"🎁 <b>Wishlist</b> (<code>{esc(uid)}</code>)\n<i>No items found.</i>",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    lines = [
+        f"🎁 <b>WISHLIST</b> (<code>{esc(uid)}</code>)",
+        f"📦 <b>Total Items:</b> <code>{esc(count)}</code>",
+        "━━━━━━━━━━━━━━━━━━━━",
+    ]
+    for i, item in enumerate(items[:25], start=1):
+        info = item.get("item_info") if isinstance(item.get("item_info"), dict) else item
+        name = item.get("name") or info.get("name") or "Unknown Item"
+        rarity = info.get("rarity") or item.get("rarity") or "?"
+        item_type = info.get("type") or item.get("type") or "?"
+        ob = info.get("update_tag") or item.get("update_tag") or "?"
+        icon_url = item.get("icon_cdn") or info.get("icon_cdn") or f"{API_BASE}{item.get('png_url') or item.get('icon') or ''}"
+        lines.append(
+            f"<b>{i}.</b> {esc(name)} <i>({esc(rarity)} • {esc(item_type)} • {esc(ob)})</i> — <a href=\"{esc(icon_url)}\">PNG</a>"
+        )
+    if len(items) > 25:
+        lines.append(f"\n<i>…and {len(items) - 25} more items.</i>")
+
+    await msg.edit_text(
+        "\n".join(lines)[:4096],
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+    )
+
+    # Download item icons as bytes so Telegram sends them reliably
+    downloaded = []
+    for item in items[:10]:
+        info = item.get("item_info") if isinstance(item.get("item_info"), dict) else item
+        name = item.get("name") or info.get("name") or "Item"
+        item_id = item.get("item_id") or item.get("id") or "icon"
+        candidates = [
+            item.get("icon_cdn"),
+            info.get("icon_cdn"),
+            item.get("png_url"),
+            item.get("icon"),
+            f"/png?id={item_id}" if item_id != "icon" else None,
+        ]
+        img_bytes = None
+        for src in candidates:
+            img_bytes = safe_get_image(src, timeout=12)
+            if img_bytes:
+                break
+        if img_bytes:
+            downloaded.append((name, item_id, img_bytes))
+
+    if not downloaded:
+        return
+
+    if len(downloaded) >= 2:
+        album = [
+            InputMediaPhoto(
+                media=InputFile(io.BytesIO(img), filename=f"wish_{item_id}.png"),
+                caption=f"🎁 Wishlist — <code>{esc(uid)}</code>" if idx == 0 else None,
+                parse_mode=ParseMode.HTML if idx == 0 else None,
+            )
+            for idx, (_, item_id, img) in enumerate(downloaded[:10])
+        ]
+        try:
+            await update.message.reply_media_group(media=album)
+            return
+        except Exception:
+            pass
+
+    name, item_id, img = downloaded[0]
+    await update.message.reply_photo(
+        photo=InputFile(io.BytesIO(img), filename=f"wish_{item_id}.png"),
+        caption=f"🎁 {esc(name)} — <code>{esc(uid)}</code>",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 async def duo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -375,8 +473,8 @@ async def health_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def post_init(app: Application):
     await app.bot.set_my_commands([
         BotCommand("start", "Show bot menu"),
-        BotCommand("get", "All details: Info + Guild + Banner + Outfit"),
-        BotCommand("wishlist", "Check player wishlist"),
+        BotCommand("get", "Auto-server lookup: Info + Guild + Banner + Outfit"),
+        BotCommand("wishlist", "Check player wishlist + images"),
         BotCommand("duo", "Check Dynamic Duo"),
         BotCommand("health", "Check API status"),
     ])
