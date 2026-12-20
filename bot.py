@@ -26,14 +26,20 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def start_health_server():
-    """Tiny HTTP server so free Render Web Services pass port binding."""
+    """HTTP server supporting GET & HEAD so Render + UptimeRobot stay green."""
     port = int(os.getenv("PORT", "10000"))
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.end_headers()
             self.wfile.write(b"OK")
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
 
         def log_message(self, *args):
             pass
@@ -82,7 +88,11 @@ def safe_get_image(path_or_url, params=None, timeout=20):
         return None
     url = path_or_url if str(path_or_url).startswith("http") else f"{API_BASE}{path_or_url}"
     try:
-        r = requests.get(url, params=params if not str(path_or_url).startswith("http") else None, timeout=timeout)
+        r = requests.get(
+            url,
+            params=params if not str(path_or_url).startswith("http") else None,
+            timeout=timeout,
+        )
         ctype = r.headers.get("Content-Type", "").lower()
         if r.status_code == 200 and (ctype.startswith("image/") or r.content[:8] == b"\x89PNG\r\n\x1a\n"):
             return r.content
@@ -395,7 +405,6 @@ async def wishlist_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         disable_web_page_preview=True,
     )
 
-    # Download item icons as bytes so Telegram sends them reliably
     downloaded = []
     for item in items[:10]:
         info = item.get("item_info") if isinstance(item.get("item_info"), dict) else item
