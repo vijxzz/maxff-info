@@ -306,26 +306,11 @@ async def get_all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = format_player_info_html(player_data, guild_data, uid, server)
     await status_msg.edit_text(text[:4096], parse_mode=ParseMode.HTML)
 
-    banner_routes = [
-        "/onlybanner/all",
-        "/cbanner/all",
-        "/banner/all",
-        "/cfullbanner",
-        "/banner/get_personal_show",
-    ]
-    banner_bytes = None
-    banner_used = None
-    for route in banner_routes:
-        img = safe_get_image(route, {"uid": uid, "server": server})
-        if img:
-            banner_bytes = img
-            banner_used = route
-            break
-
+    banner_bytes = safe_get_image("/onlybanner/all", {"uid": uid, "server": server})
     if banner_bytes:
         await update.message.reply_photo(
             photo=InputFile(io.BytesIO(banner_bytes), filename=f"banner_{uid}.png"),
-            caption=f"🖼️ Banner & Avatar — <code>{esc(uid)}</code> ({esc(server)}) [{esc(banner_used)}]",
+            caption=f"🖼️ Banner & Avatar — <code>{esc(uid)}</code> ({esc(server)})",
             parse_mode=ParseMode.HTML,
         )
 
